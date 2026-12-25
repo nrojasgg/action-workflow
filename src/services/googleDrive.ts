@@ -14,58 +14,158 @@ export function formatError(err: unknown): string {
       const inner = obj.error as Record<string, unknown>;
       if (typeof inner.message === 'string') return inner.message;
     }
-    try { return JSON.stringify(err); } catch { return 'Error desconocido'; }
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return 'Error desconocido';
+    }
   }
   return String(err);
 }
 
 let accessToken: string | null = null;
-let pickerLoaded = false;
-let gisLoaded = false;
+let tokenExpiresAt = 0;
+let pickerReadyPromise: Promise<void> | null = null;
+let gisReadyPromise: Promise<void> | null = null;
+const scriptPromises = new Map<string, Promise<void>>();
+
+export function isDriveConfigured(): boolean {
+  return Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
+}
 
 function getClientId(): string {
   const id = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-  if (!id) throw new Error('Falta VITE_GOOGLE_CLIENT_ID en las variables de entorno.');
+  if (!id) {
+    throw new Error(
+      'Google Drive no está configurado (falta VITE_GOOGLE_CLIENT_ID).'
+    );
+  }
   return id;
 }
 
-// ─── Carga dinámica de scripts ────────────────────────────────────────────
+// ─── Validación compartida de esquema JSON ────────────────────────────────────
+
+export function parseWorkflowSchema(rawText: string): WorkflowExportSchema {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('El archivo no es un JSON válido.');
+  }
+
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error('El archivo JSON no contiene un objeto de flujo válido.');
+  }
+
+  const candidate = parsed as Partial<WorkflowExportSchema>;
+  if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) {
+    throw new Error(
+      'El archivo no tiene la estructura de Action Workflow (faltan nodos o aristas).'
+    );
+  }
+
+  const validNodes = candidate.nodes.every(
+    (n) =>
+      typeof n === 'object' &&
+      n !== null &&
+      typeof n.id === 'string' &&
+      typeof n.position === 'object' &&
+      n.position !== null &&
+      typeof n.position.x === 'number' &&
+      typeof n.position.y === 'number'
+  );
+
+  if (!validNodes) {
+    throw new Error('Algunos nodos del archivo JSON tienen formato inválido.');
+  }
+
+  return candidate as WorkflowExportSchema;
+}
+
+// ─── Carga dinámica de scripts (con cache de promesas) ───────────────────────
 
 function loadScript(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) {
-      resolve();
+  const cached = scriptPromises.get(src);
+  if (cached) return cached;
+
+  const promise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === 'true') {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          scriptPromises.delete(src);
+          reject(new Error(`No se pudo cargar: ${src}`));
+        },
+        { once: true }
+      );
       return;
     }
+
     const s = document.createElement('script');
     s.src = src;
     s.async = true;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`No se pudo cargar: ${src}`));
+    s.onload = () => {
+      s.dataset.loaded = 'true';
+      resolve();
+    };
+    s.onerror = () => {
+      scriptPromises.delete(src);
+      s.remove();
+      reject(new Error(`No se pudo cargar: ${src}`));
+    };
     document.head.appendChild(s);
   });
+
+  scriptPromises.set(src, promise);
+  return promise;
 }
 
 async function ensurePicker(): Promise<void> {
-  if (pickerLoaded) return;
-  await loadScript('https://apis.google.com/js/api.js');
-  await new Promise<void>((resolve) => {
-    (window as unknown as { gapi: { load: (api: string, cb: () => void) => void } })
-      .gapi.load('picker', resolve);
-  });
-  pickerLoaded = true;
+  if (!pickerReadyPromise) {
+    pickerReadyPromise = (async () => {
+      await loadScript('https://apis.google.com/js/api.js');
+      await new Promise<void>((resolve, reject) => {
+        const gapi = (window as unknown as {
+          gapi?: { load: (api: string, cb: () => void) => void };
+        }).gapi;
+        if (!gapi) {
+          reject(new Error('No se pudo inicializar Google API Picker.'));
+          return;
+        }
+        gapi.load('picker', resolve);
+      });
+    })().catch((err) => {
+      pickerReadyPromise = null;
+      throw err;
+    });
+  }
+  return pickerReadyPromise;
 }
 
 async function ensureGis(): Promise<void> {
-  if (gisLoaded) return;
-  await loadScript('https://accounts.google.com/gsi/client');
-  gisLoaded = true;
+  if (!gisReadyPromise) {
+    gisReadyPromise = loadScript('https://accounts.google.com/gsi/client').catch(
+      (err) => {
+        gisReadyPromise = null;
+        throw err;
+      }
+    );
+  }
+  return gisReadyPromise;
 }
 
-// ─── Autenticación ────────────────────────────────────────────────────────
+// ─── Autenticación ───────────────────────────────────────────────────────────
 
 async function authenticate(): Promise<string> {
-  if (accessToken) return accessToken;
+  if (accessToken && Date.now() < tokenExpiresAt - 60_000) {
+    return accessToken;
+  }
 
   await ensureGis();
 
@@ -79,6 +179,7 @@ async function authenticate(): Promise<string> {
           return;
         }
         accessToken = resp.access_token;
+        tokenExpiresAt = Date.now() + (resp.expires_in || 3600) * 1000;
         resolve(resp.access_token);
       },
       error_callback: (err) => {
@@ -91,18 +192,25 @@ async function authenticate(): Promise<string> {
 
 export function disconnectDrive(): void {
   if (accessToken) {
-    google.accounts.oauth2.revoke(accessToken);
+    try {
+      google.accounts.oauth2.revoke(accessToken);
+    } catch {
+      // ignore revoke errors if GIS isn't available
+    }
     accessToken = null;
+    tokenExpiresAt = 0;
   }
 }
 
 export function isConnected(): boolean {
-  return accessToken !== null;
+  return accessToken !== null && Date.now() < tokenExpiresAt;
 }
 
-// ─── Picker para seleccionar archivo ──────────────────────────────────────
+// ─── Pickers ─────────────────────────────────────────────────────────────────
 
-async function openFilePicker(token: string): Promise<{ id: string; name: string } | null> {
+async function openFilePicker(
+  token: string
+): Promise<{ id: string; name: string } | null> {
   await ensurePicker();
 
   return new Promise((resolve) => {
@@ -124,8 +232,6 @@ async function openFilePicker(token: string): Promise<{ id: string; name: string
     picker.setVisible(true);
   });
 }
-
-// ─── Picker para seleccionar carpeta de destino ───────────────────────────
 
 async function openFolderPicker(token: string): Promise<string | null> {
   await ensurePicker();
@@ -151,18 +257,27 @@ async function openFolderPicker(token: string): Promise<string | null> {
   });
 }
 
-// ─── Importar desde Drive ─────────────────────────────────────────────────
+// ─── Importar / Exportar ─────────────────────────────────────────────────────
 
-export async function importFromDrive(): Promise<{ schema: WorkflowExportSchema; fileName: string } | null> {
+export async function importFromDrive(): Promise<{
+  schema: WorkflowExportSchema;
+  fileName: string;
+} | null> {
   const token = await authenticate();
 
   const file = await openFilePicker(token);
   if (!file) return null;
 
   const resp = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
+
+  if (resp.status === 401) {
+    accessToken = null;
+    tokenExpiresAt = 0;
+    throw new Error('Tu sesión de Google Drive expiró. Intenta nuevamente.');
+  }
 
   if (!resp.ok) {
     const errText = await resp.text();
@@ -170,29 +285,19 @@ export async function importFromDrive(): Promise<{ schema: WorkflowExportSchema;
   }
 
   const text = await resp.text();
-
-  let schema: WorkflowExportSchema;
-  try {
-    schema = JSON.parse(text) as WorkflowExportSchema;
-  } catch {
-    throw new Error('El archivo no es un JSON válido.');
-  }
-
-  if (!Array.isArray(schema.nodes) || !Array.isArray(schema.edges)) {
-    throw new Error('El archivo no tiene la estructura de Action Workflow (faltan nodos o aristas).');
-  }
-
+  const schema = parseWorkflowSchema(text);
   const fileName = file.name.replace(/\.json$/i, '');
   return { schema, fileName };
 }
 
-// ─── Exportar a Drive ─────────────────────────────────────────────────────
-
-export async function exportToDrive(schema: WorkflowExportSchema, fileName: string): Promise<string> {
+export async function exportToDrive(
+  schema: WorkflowExportSchema,
+  fileName: string
+): Promise<string | null> {
   const token = await authenticate();
 
   const folderId = await openFolderPicker(token);
-  if (!folderId) throw new Error('No se seleccionó carpeta de destino.');
+  if (!folderId) return null;
 
   const json = JSON.stringify(schema, null, 2);
   const blob = new Blob([json], { type: JSON_MIME });
@@ -204,7 +309,10 @@ export async function exportToDrive(schema: WorkflowExportSchema, fileName: stri
   };
 
   const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], { type: JSON_MIME })
+  );
   form.append('file', blob);
 
   const resp = await fetch(
@@ -216,11 +324,17 @@ export async function exportToDrive(schema: WorkflowExportSchema, fileName: stri
     }
   );
 
-  if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(`Error al subir a Drive: ${resp.status} ${err}`);
+  if (resp.status === 401) {
+    accessToken = null;
+    tokenExpiresAt = 0;
+    throw new Error('Tu sesión de Google Drive expiró. Intenta nuevamente.');
   }
 
-  const result = await resp.json();
-  return result.id as string;
+  if (!resp.ok) {
+    const err = await resp.text();
+    throw new Error(`Error al subir a Drive (${resp.status}): ${err}`);
+  }
+
+  const result = (await resp.json()) as { id: string };
+  return result.id;
 }

@@ -1,13 +1,20 @@
+.edge-overlay-anchor {
+  position: absolute;
+  pointer-events: none;
+}
+
 .edge-control-point {
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 28px;
   cursor: grab;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.1s ease;
+  touch-action: none;
+  transition: opacity 0.18s ease, transform 0.14s ease;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: 50%;
 }
 
 .edge-control-point.visible {
@@ -17,24 +24,63 @@
 
 .edge-control-point.dragging {
   cursor: grabbing;
-  transform: translate(-50%, -50%) scale(1.2) !important;
+  transform: scale(1.2);
 }
 
 .control-point-inner {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  border: 2px solid #6C8EBF;
-  background-color: #0A0F1C;
-  box-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  border: 2px solid var(--color-prep);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
 }
 
-.edge-control-point:hover .control-point-inner {
-  background-color: rgba(255, 255, 255, 0.9) !important;
+.edge-control-point:hover .control-point-inner,
+.edge-control-point.dragging .control-point-inner {
+  background-color: #ffffff !important;
+  transform: scale(1.15);
 }
 
-/* El path invisible para facilitar el click */
+.edge-label-text {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--text-primary);
+  background: rgba(11, 17, 32, 0.88);
+  border: 1px solid rgba(216, 228, 250, 0.14);
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  line-height: 1.3;
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.edge-label-text--bw {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
 .react-flow__edge-interaction {
   cursor: pointer;
+}
+
+/* En dispositivos táctiles ampliamos el hit area del punto de control */
+@media (pointer: coarse) {
+  .edge-control-point {
+    width: 44px;
+    height: 44px;
+  }
+
+  .control-point-inner {
+    width: 14px;
+    height: 14px;
+  }
 }

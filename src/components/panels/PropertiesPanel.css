@@ -1,24 +1,37 @@
 /* ═══════════════════════════════════════════════════════
-   PropertiesPanel.css — Panel lateral de propiedades
+   PropertiesPanel.css — Inspector contextual de propiedades
    ═══════════════════════════════════════════════════════ */
 
+.props-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 998;
+  background: rgba(4, 7, 15, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: fadeIn 0.18s var(--ease-out);
+}
+
 .props-panel {
-  position: absolute;
-  right: 0;
-  top: 0;
-  height: 100%;
-  width: 292px;
-  background: rgba(7, 10, 20, 0.94);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
-  border-left: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: -12px 0 48px rgba(0, 0, 0, 0.45);
-  transform: translateX(100%);
-  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  position: fixed;
+  right: 14px;
+  top: 14px;
+  bottom: 14px;
+  width: 300px;
+  max-height: calc(100dvh - 28px);
+  background: var(--bg-panel);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+  transform: translateX(calc(100% + 24px));
+  transition: transform 0.28s var(--ease-out);
   display: flex;
   flex-direction: column;
-  z-index: 20;
+  z-index: 25;
   pointer-events: none;
+  overflow: hidden;
 }
 
 .props-panel--open {
@@ -26,109 +39,116 @@
   pointer-events: auto;
 }
 
-/* Línea de acento superior */
-.props-panel--open::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, var(--color-prep), var(--color-neg), var(--color-exec), var(--color-acc));
-  opacity: 0.7;
-}
-
-/* ── Cabecera ───────────────────────────────────────────── */
+/* ── Cabecera ────────────────────────────────────────────── */
 .props-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  padding: 24px 20px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+  gap: 10px;
+  padding: 16px 16px 14px 18px;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.props-header-text {
+  min-width: 0;
 }
 
 .props-title {
   font-size: 15px;
   font-weight: 700;
-  color: rgba(255, 255, 255, 0.92);
-  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
   line-height: 1.2;
 }
 
 .props-subtitle {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.32);
-  margin-top: 3px;
-  letter-spacing: 0.01em;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .props-close {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.55);
-  width: 28px;
-  height: 28px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  width: 32px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 13px;
-  transition: all 0.2s var(--ease-out);
   flex-shrink: 0;
-  margin-top: 2px;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .props-close:hover {
-  background: rgba(255, 255, 255, 0.10);
-  border-color: rgba(255, 255, 255, 0.20);
-  color: rgba(255, 255, 255, 0.90);
+  background: var(--bg-elevated-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
-/* ── Cuerpo scrollable ─────────────────────────────────── */
+/* ── Cuerpo scrollable ───────────────────────────────────── */
 .props-body {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  overscroll-behavior: contain;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
 }
 
-/* ── Campos ─────────────────────────────────────────────── */
+/* ── Campos ──────────────────────────────────────────────── */
 .props-field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .props-label {
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.10em;
-  color: rgba(255, 255, 255, 0.36);
+  letter-spacing: 0.07em;
+  color: var(--text-secondary);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .props-label-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
-/* ID de solo lectura */
+.props-label-hint {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
+.props-helper {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  margin-bottom: 4px;
+}
+
 .props-id {
-  font-size: 10px;
-  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-  color: rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.065);
-  border-radius: 7px;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   padding: 7px 10px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -136,340 +156,253 @@
   user-select: all;
 }
 
-/* Inputs de texto */
+/* Inputs y selects unificados */
 .props-input {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.095);
-  border-radius: 9px;
-  padding: 10px 13px;
-  font-size: 13px;
-  font-family: inherit;
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.88);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  font-size: 13.5px;
+  color: var(--text-primary);
   outline: none;
-  transition: all 0.2s var(--ease-out);
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
   width: 100%;
 }
 
+.props-input--mono {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
 .props-input:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-elevated-hover);
 }
 
 .props-input:focus {
   border-color: var(--border-focus);
-  background: rgba(108, 142, 191, 0.06);
-  box-shadow: 0 0 0 3px rgba(108, 142, 191, 0.13);
+  background: rgba(108, 142, 191, 0.08);
+  box-shadow: 0 0 0 3px rgba(108, 142, 191, 0.18);
 }
 
 .props-input::placeholder {
-  color: rgba(255, 255, 255, 0.18);
+  color: var(--text-muted);
 }
 
-.props-input option {
-  background: #0a0d1c;
-  color: #ffffff;
+.props-select {
+  cursor: pointer;
 }
 
-/* ── Divisor ────────────────────────────────────────────── */
+.props-select option {
+  background: var(--bg-panel-solid);
+  color: var(--text-primary);
+}
+
 .props-divider {
   height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255,255,255,0.065) 20%,
-    rgba(255,255,255,0.065) 80%,
-    transparent 100%
-  );
-  margin: 0;
+  background: var(--border);
+  margin: 2px 0;
 }
 
-/* ── Lista de fases ─────────────────────────────────────── */
+/* ── Lista de fases ──────────────────────────────────────── */
 .props-phases {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
 
 .props-phase-item {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 9px 11px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  border-radius: 9px;
-  transition: background 0.15s;
-}
-
-.props-phase-item:hover {
-  background: rgba(255, 255, 255, 0.045);
+  gap: 8px;
+  padding: 8px 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
 }
 
 .props-phase-num {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
-  font-weight: 800;
-  color: rgba(0, 0, 0, 0.75);
+  font-weight: 700;
+  color: #0b1120;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  font-variant-numeric: tabular-nums;
+}
+
+.props-phase-meta {
+  min-width: 0;
 }
 
 .props-phase-name {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
   line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .props-phase-range {
-  font-size: 9.5px;
-  color: rgba(255, 255, 255, 0.28);
-  font-family: 'Consolas', monospace;
-  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
 }
 
-/* ── Footer con acción de eliminar ─────────────────────── */
+/* ── Footer ──────────────────────────────────────────────── */
 .props-footer {
-  padding: 16px 20px;
-  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  padding: 14px 18px;
+  border-top: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.props-footer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .props-btn {
   width: 100%;
-  padding: 11px 16px;
+  min-height: 38px;
+  padding: 9px 14px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   font-size: 13px;
-  font-weight: 500;
-  font-family: inherit;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s var(--ease-out);
+  transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
+}
+
+.props-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.props-btn--secondary {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.props-btn--secondary:hover:not(:disabled) {
+  background: var(--accent-bg-hover);
 }
 
 .props-btn--danger {
-  background: rgba(174, 65, 50, 0.10);
-  border-color: rgba(174, 65, 50, 0.25);
-  color: rgba(255, 160, 148, 0.88);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
 }
 
-.props-btn--danger:hover {
-  background: rgba(174, 65, 50, 0.22);
-  border-color: rgba(174, 65, 50, 0.52);
-  box-shadow: 0 0 18px rgba(174, 65, 50, 0.22);
-  transform: translateY(-1px);
+.props-btn--danger:hover:not(:disabled) {
+  background: var(--danger-bg-hover);
 }
 
-.props-btn--danger:active {
-  transform: translateY(0);
+/* ── Tablet (768px – 1023px) ─────────────────────────────── */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .props-panel {
+    z-index: 999;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 100dvh;
+    width: 288px;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+    border-right: none;
+    border-top: none;
+    border-bottom: none;
+  }
+
+  .props-close {
+    width: 40px;
+    height: 40px;
+  }
+
+  .props-btn {
+    min-height: 44px;
+    font-size: 14px;
+  }
 }
 
-/* ── Responsive: móvil (max-width: 767px) ──────────────────── */
+/* ── Móvil (<768px): Bottom Sheet ────────────────────────── */
+.props-drag-handle {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 4px;
+  flex-shrink: 0;
+}
+
+.props-drag-bar {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(216, 228, 250, 0.28);
+}
+
 @media (max-width: 767px) {
   .props-panel {
-    width: 100%;
-    max-width: 100vw;
-    border-left: none;
-    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    z-index: 999;
+    left: 0;
+    right: 0;
     top: auto;
     bottom: 0;
-    height: auto;
-    max-height: 70vh;
-    max-height: 70dvh;
+    width: 100%;
+    max-width: 100vw;
+    max-height: 78dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
     transform: translateY(100%);
-    box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.45);
   }
 
   .props-panel--open {
     transform: translateY(0);
   }
 
-  .props-panel--open::before {
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 2px;
+  .props-header {
+    padding: 8px 16px 12px;
   }
 
-  .props-header {
-    padding: 16px 16px 14px;
+  .props-close {
+    width: 44px;
+    height: 44px;
   }
 
   .props-body {
-    padding: 16px;
-    gap: 14px;
+    padding: 14px 16px;
+  }
+
+  /* 16px mínimo en móvil para evitar auto-zoom de iOS Safari */
+  .props-input {
+    font-size: 16px;
+    padding: 11px 14px;
   }
 
   .props-footer {
-    padding: 12px 16px;
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .props-footer-actions {
+    flex-direction: row;
   }
 
   .props-btn {
-    padding: 14px 16px;
-    font-size: 15px;
-  }
-
-  .props-input {
-    padding: 12px 14px;
+    min-height: 44px;
     font-size: 14px;
   }
-
-  .props-select {
-    padding: 12px 14px;
-    font-size: 14px;
-  }
-}
-
-/* ── Responsive: móvil pequeño ─────────────────────────────── */
-@media (max-width: 400px) {
-  .props-panel {
-    max-height: 80vh;
-    max-height: 80dvh;
-  }
-
-  .props-header {
-    padding: 14px 12px 12px;
-  }
-
-  .props-body {
-    padding: 14px 12px;
-    gap: 12px;
-  }
-
-  .props-title {
-    font-size: 14px;
-  }
-
-  .props-label {
-    font-size: 9px;
-  }
-
-  .props-input {
-    padding: 10px 12px;
-    font-size: 13px;
-  }
-
-  .props-phase-item {
-    padding: 7px 9px;
-    gap: 9px;
-  }
-
-  .props-phase-name {
-    font-size: 11.5px;
-  }
-}
-
-/* ── Responsive: tablet ────────────────────────────────────── */
-@media (min-width: 769px) and (max-width: 1023px) {
-  .props-panel {
-    width: 260px;
-  }
-
-  .props-header {
-    padding: 18px 16px 14px;
-  }
-
-  .props-body {
-    padding: 16px;
-    gap: 14px;
-  }
-
-  .props-title {
-    font-size: 14px;
-  }
-
-  .props-input {
-    padding: 9px 11px;
-    font-size: 12.5px;
-  }
-}
-
-/* ── Select ────────────────────────────────────────────────── */
-.props-select {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.095);
-  border-radius: 9px;
-  padding: 10px 13px;
-  font-size: 13px;
-  font-family: inherit;
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.88);
-  outline: none;
-  transition: all 0.2s var(--ease-out);
-  width: 100%;
-  cursor: pointer;
-}
-
-.props-select:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-}
-
-.props-select:focus {
-  border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(108, 142, 191, 0.13);
-}
-
-.props-select option {
-  background: #0a0d1c;
-  color: #ffffff;
-}
-
-/* ── Botón secundario ──────────────────────────────────────── */
-.props-btn--secondary {
-  background: rgba(108, 142, 191, 0.10);
-  border-color: rgba(108, 142, 191, 0.25);
-  color: rgba(180, 200, 230, 0.88);
-}
-
-.props-btn--secondary:hover {
-  background: rgba(108, 142, 191, 0.22);
-  border-color: rgba(108, 142, 191, 0.52);
-}
-
-/* ── Overlay de fondo (solo móvil) ──────────────────────────── */
-.props-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 19;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: propsFadeIn 0.2s ease;
-}
-
-@keyframes propsFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-/* ── Drag handle (solo móvil) ──────────────────────────────── */
-.props-drag-handle {
-  display: flex;
-  justify-content: center;
-  padding: 10px 0 4px;
-  flex-shrink: 0;
-  cursor: grab;
-}
-
-.props-drag-bar {
-  width: 36px;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.2);
-}
-
-/* ── Clase móvil para panel ────────────────────────────────── */
-.props-panel--mobile {
-  border-radius: 16px 16px 0 0;
 }

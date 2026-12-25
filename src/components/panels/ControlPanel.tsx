@@ -1,137 +1,202 @@
 /**
  * ControlPanel.tsx
  *
- * Panel flotante (glassmorphism) con las acciones principales del editor.
- * En escritorio: panel lateral fijo.
- * En móvil/tablet: botón flotante que expande un menú overlay.
+ * Panel lateral de herramientas del editor Action Workflow.
+ * - Desktop (>=1024px): panel flotante acoplado a la izquierda, colapsable desde su cabecera.
+ * - Tablet (768–1023px): colapsado por defecto; se despliega como drawer lateral.
+ * - Móvil (<768px): drawer deslizable abierto desde la barra superior.
  */
-import { useRef, useState, useEffect, useCallback } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkflowStore } from '../../store/workflowStore';
-import type { WorkflowExportSchema } from '../../types/workflow.types';
+import { useToastStore } from '../../store/toastStore';
 import { PHASES } from '../../types/workflow.types';
-import { importFromDrive, exportToDrive, disconnectDrive, isConnected, formatError } from '../../services/googleDrive';
+import {
+  importFromDrive,
+  exportToDrive,
+  disconnectDrive,
+  isConnected,
+  isDriveConfigured,
+  parseWorkflowSchema,
+  formatError,
+} from '../../services/googleDrive';
 import { ExportModal } from './ExportModal';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import {
+  IconActionLogo,
+  IconClose,
+  IconCloudDownload,
+  IconCloudOff,
+  IconCloudUpload,
+  IconCycle,
+  IconDownload,
+  IconImage,
+  IconPanelLeftClose,
+  IconPanelLeftOpen,
+  IconReset,
+  IconShape,
+  IconUpload,
+} from '../ui/Icons';
 import './ControlPanel.css';
 
 interface ControlPanelProps {
+  isOpen: boolean;
+  isMobile: boolean;
+  isTablet: boolean;
+  onToggle: () => void;
+  onClose: () => void;
   onAddNode: () => void;
   onAddShape: () => void;
   onExportPng: () => void;
 }
 
-type DriveStatus = 'idle' | 'loading' | 'success' | 'error';
+export function ControlPanel({
+  isOpen,
+  isMobile,
+  isTablet,
+  onToggle,
+  onClose,
+  onAddNode,
+  onAddShape,
+  onExportPng,
+}: ControlPanelProps) {
+  const {
+    exportGraph,
+    importGraph,
+    resetGraph,
+    showPhaseLabels,
+    setShowPhaseLabels,
+    bwMode,
+    setBwMode,
+    fileName,
+    setFileName,
+  } = useWorkflowStore(
+    useShallow((s) => ({
+      exportGraph: s.exportGraph,
+      importGraph: s.importGraph,
+      resetGraph: s.resetGraph,
+      showPhaseLabels: s.showPhaseLabels,
+      setShowPhaseLabels: s.setShowPhaseLabels,
+      bwMode: s.bwMode,
+      setBwMode: s.setBwMode,
+      fileName: s.fileName,
+      setFileName: s.setFileName,
+    }))
+  );
 
-export function ControlPanel({ onAddNode, onAddShape, onExportPng }: ControlPanelProps) {
-  const { exportGraph, importGraph, resetGraph, showPhaseLabels, setShowPhaseLabels, bwMode, setBwMode, fileName, setFileName } = useWorkflowStore(useShallow((s) => ({
-    exportGraph: s.exportGraph,
-    importGraph: s.importGraph,
-    resetGraph: s.resetGraph,
-    showPhaseLabels: s.showPhaseLabels,
-    setShowPhaseLabels: s.setShowPhaseLabels,
-    bwMode: s.bwMode,
-    setBwMode: s.setBwMode,
-    fileName: s.fileName,
-    setFileName: s.setFileName,
-  })));
+  const showToast = useToastStore((s) => s.showToast);
+  const updateToast = useToastStore((s) => s.updateToast);
+  const dismissToast = useToastStore((s) => s.dismissToast);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isOpen, setIsOpen] = useState(() => window.innerWidth >= 768);
-  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
-  const [driveStatus, setDriveStatus] = useState<DriveStatus>('idle');
-  const [driveMessage, setDriveMessage] = useState('');
+  const [driveBusy, setDriveBusy] = useState(false);
   const [driveConnected, setDriveConnected] = useState(() => isConnected());
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportModalTarget, setExportModalTarget] = useState<'local' | 'drive'>('local');
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
+  const isDrawer = isMobile || isTablet;
+  const driveAvailable = isDriveConfigured();
+
+  // Cerrar drawer con Escape en móvil/tablet
   useEffect(() => {
-    const check = () => {
-      const mobile = window.innerWidth < 768;
-      setIsMobile(mobile);
+    if (!isDrawer || !isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
     };
-    check();
-    window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
-  }, []);
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isDrawer, isOpen, onClose]);
 
-  const handleClose = useCallback(() => {
-    setIsOpen(false);
-  }, []);
-
-  const showDriveToast = useCallback((msg: string, status: DriveStatus) => {
-    setDriveMessage(msg);
-    setDriveStatus(status);
-    if (status !== 'loading') {
-      setTimeout(() => setDriveStatus('idle'), 4000);
-    }
-  }, []);
+  const closeIfDrawer = useCallback(() => {
+    if (isDrawer) onClose();
+  }, [isDrawer, onClose]);
 
   const handleDriveImport = useCallback(async () => {
-    try {
-      setDriveStatus('loading');
-      setDriveMessage('Conectando con Google Drive...');
-      handleClose();
+    setDriveBusy(true);
+    const toastId = showToast('Conectando con Google Drive…', 'loading');
+    closeIfDrawer();
 
+    try {
       const result = await importFromDrive();
       if (!result) {
-        setDriveStatus('idle');
+        dismissToast(toastId);
         return;
       }
 
       importGraph(result.schema);
       setFileName(result.fileName);
       setDriveConnected(true);
-      showDriveToast('Archivo importado desde Drive correctamente', 'success');
+      updateToast(
+        toastId,
+        `Importado "${result.fileName}.json" desde Drive`,
+        'success'
+      );
     } catch (err) {
-      showDriveToast(`Error: ${formatError(err)}`, 'error');
+      updateToast(toastId, `Error en Drive: ${formatError(err)}`, 'error', 5500);
+    } finally {
+      setDriveBusy(false);
     }
-  }, [importGraph, showDriveToast, handleClose, setFileName]);
-
+  }, [importGraph, setFileName, closeIfDrawer, showToast, updateToast, dismissToast]);
 
   const handleDriveDisconnect = useCallback(() => {
     disconnectDrive();
     setDriveConnected(false);
-    showDriveToast('Desconectado de Google Drive', 'success');
-  }, [showDriveToast]);
+    showToast('Sesión de Google Drive desconectada', 'info');
+  }, [showToast]);
 
-  const handleExport = () => {
+  const handleExportLocalClick = () => {
     setExportModalTarget('local');
     setExportModalOpen(true);
+    closeIfDrawer();
   };
 
   const handleDriveExportClick = () => {
     setExportModalTarget('drive');
     setExportModalOpen(true);
+    closeIfDrawer();
   };
 
-  const handleExportConfirm = useCallback(async (name: string) => {
-    setExportModalOpen(false);
-    setFileName(name);
+  const handleExportConfirm = useCallback(
+    async (name: string) => {
+      setExportModalOpen(false);
+      setFileName(name);
 
-    if (exportModalTarget === 'local') {
-      const schema = exportGraph();
-      const json = JSON.stringify(schema, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${name}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
-    } else {
-      try {
-        setDriveStatus('loading');
-        setDriveMessage('Subiendo a Google Drive...');
+      if (exportModalTarget === 'local') {
         const schema = exportGraph();
-        await exportToDrive(schema, name);
-        setDriveConnected(true);
-        showDriveToast('Archivo guardado en Drive', 'success');
-      } catch (err) {
-        showDriveToast(`Error: ${formatError(err)}`, 'error');
+        const json = JSON.stringify(schema, null, 2);
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `${name}.json`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        URL.revokeObjectURL(url);
+        showToast(`Exportado "${name}.json"`, 'success');
+        return;
       }
-    }
-  }, [exportModalTarget, exportGraph, setFileName, showDriveToast]);
+
+      setDriveBusy(true);
+      const toastId = showToast('Subiendo diagrama a Google Drive…', 'loading');
+      try {
+        const schema = exportGraph();
+        const fileId = await exportToDrive(schema, name);
+        if (!fileId) {
+          dismissToast(toastId);
+          return;
+        }
+        setDriveConnected(true);
+        updateToast(toastId, `Guardado "${name}.json" en Drive`, 'success');
+      } catch (err) {
+        updateToast(toastId, `Error en Drive: ${formatError(err)}`, 'error', 5500);
+      } finally {
+        setDriveBusy(false);
+      }
+    },
+    [exportModalTarget, exportGraph, setFileName, showToast, updateToast, dismissToast]
+  );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -140,184 +205,284 @@ export function ControlPanel({ onAddNode, onAddShape, onExportPng }: ControlPane
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
-        const schema = JSON.parse(ev.target?.result as string) as WorkflowExportSchema;
-        if (!Array.isArray(schema.nodes) || !Array.isArray(schema.edges)) {
-          throw new Error('Estructura de JSON inválida');
-        }
+        const raw = String(ev.target?.result ?? '');
+        const schema = parseWorkflowSchema(raw);
         importGraph(schema);
         const nameWithoutExt = file.name.replace(/\.json$/i, '');
         setFileName(nameWithoutExt);
+        showToast(`Importado "${file.name}" correctamente`, 'success');
       } catch (err) {
-        alert(
-          `Error al importar el archivo.\n` +
-          `Asegúrate de que sea un JSON exportado por esta aplicación.\n\n` +
-          `Detalle: ${err instanceof Error ? err.message : String(err)}`
+        showToast(
+          `No se pudo importar: ${formatError(err)}`,
+          'error',
+          6000
         );
       }
+    };
+    reader.onerror = () => {
+      showToast('Error al leer el archivo local.', 'error', 5000);
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  const handleReset = () => {
-    if (window.confirm('¿Restablecer el lienzo al estado inicial?\nSe perderán todos los cambios no exportados.')) {
-      resetGraph();
-    }
+  const handleConfirmReset = () => {
+    setResetConfirmOpen(false);
+    resetGraph();
+    closeIfDrawer();
+    showToast('Lienzo restablecido al diagrama inicial', 'info');
   };
 
   return (
     <>
-      {/* Botón toggle flotante */}
-      <button
-        className={`ctrl-fab${isOpen ? ' ctrl-fab--open' : ''}`}
-        onClick={() => setIsOpen(!isOpen)}
-        aria-label={isOpen ? 'Cerrar menú' : 'Abrir menú'}
-      >
-        <span className="ctrl-fab-icon">{isOpen ? '✕' : '☰'}</span>
-      </button>
-
-      {/* Overlay de fondo (solo móvil abierto) */}
-      {isMobile && isOpen && (
-        <div className="ctrl-overlay" onClick={handleClose} />
+      {/* Botón para expandir en desktop/tablet cuando el panel está cerrado */}
+      {!isMobile && !isOpen && (
+        <button
+          type="button"
+          className="ctrl-expand-btn"
+          data-export-ignore="true"
+          onClick={onToggle}
+          aria-label="Abrir panel de herramientas"
+          title="Abrir panel de herramientas"
+        >
+          <IconPanelLeftOpen size={18} />
+        </button>
       )}
 
-      {/* Panel: solo renderizar cuando está abierto */}
+      {/* Backdrop cuando actúa como drawer (móvil o tablet) */}
+      {isDrawer && isOpen && (
+        <div
+          className="ctrl-overlay"
+          data-export-ignore="true"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Panel lateral */}
       {isOpen && (
-        <div className={`ctrl-panel${isMobile ? ' ctrl-panel--mobile' : ''}`} role="navigation" aria-label="Panel de controles">
-        {/* Cabecera */}
-        <header className="ctrl-header">
-          <div className="ctrl-logo" aria-hidden="true">
-            <svg width="22" height="16" viewBox="0 0 22 16" fill="none">
-              <ellipse cx="11" cy="8" rx="10" ry="7" fill="rgba(10,15,28,0.6)" stroke="rgba(255,255,255,0.1)" strokeWidth="0.5"/>
-              <path d="M 11 1 A 10 7 0 0 1 21 8" stroke="#6C8EBF" strokeWidth="2.2" fill="none" strokeLinecap="round"/>
-              <path d="M 21 8 A 10 7 0 0 1 11 15" stroke="#82B366"  strokeWidth="2.2" fill="none" strokeLinecap="round"/>
-              <path d="M 11 15 A 10 7 0 0 1 1 8"  stroke="#D6B656"  strokeWidth="2.2" fill="none" strokeLinecap="round"/>
-              <path d="M 1 8 A 10 7 0 0 1 11 1"   stroke="#AE4132"  strokeWidth="2.2" fill="none" strokeLinecap="round"/>
-            </svg>
-          </div>
-          <div>
-            <h1 className="ctrl-title">Action Workflow</h1>
-            <p className="ctrl-subtitle">Editor de Flujos</p>
-          </div>
-        </header>
-
-        <div className="ctrl-divider" />
-
-        {/* Botones de acción */}
-        <div className="ctrl-actions">
-          <button className="ctrl-btn ctrl-btn--primary" onClick={() => { onAddNode(); handleClose(); }}>
-            <span className="ctrl-btn-icon">＋</span>
-            Nuevo Ciclo
-          </button>
-
-          <button className="ctrl-btn ctrl-btn--primary" onClick={() => { onAddShape(); handleClose(); }}>
-            <span className="ctrl-btn-icon">○</span>
-            Nueva Figura
-          </button>
-
-          <button className="ctrl-btn ctrl-btn--secondary" onClick={() => { handleExport(); handleClose(); }}>
-            <span className="ctrl-btn-icon">↓</span>
-            Exportar JSON
-          </button>
-
-          <button className="ctrl-btn ctrl-btn--secondary" onClick={() => { onExportPng(); handleClose(); }}>
-            <span className="ctrl-btn-icon">◻</span>
-            Exportar PNG
-          </button>
-
-          <button className="ctrl-btn ctrl-btn--secondary" onClick={() => { fileInputRef.current?.click(); handleClose(); }}>
-            <span className="ctrl-btn-icon">↑</span>
-            Importar JSON
-          </button>
-        </div>
-
-        <div className="ctrl-divider" />
-
-        {/* Google Drive */}
-        <div className="ctrl-actions">
-          <p className="ctrl-legend-title">Google Drive</p>
-
-          <button
-            className="ctrl-btn ctrl-btn--drive"
-            onClick={handleDriveImport}
-            disabled={driveStatus === 'loading'}
-          >
-            <span className="ctrl-btn-icon">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="7 10 12 15 17 10"/>
-                <line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-            </span>
-            Importar desde Drive
-          </button>
-
-          <button
-            className="ctrl-btn ctrl-btn--drive"
-            onClick={handleDriveExportClick}
-            disabled={driveStatus === 'loading'}
-          >
-            <span className="ctrl-btn-icon">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="17 8 12 3 7 8"/>
-                <line x1="12" y1="3" x2="12" y2="15"/>
-              </svg>
-            </span>
-            Exportar a Drive
-          </button>
-
-          {driveConnected && (
-            <button className="ctrl-btn ctrl-btn--secondary ctrl-btn--small" onClick={handleDriveDisconnect}>
-              Desconectar Drive
-            </button>
-          )}
-        </div>
-
-        <div className="ctrl-divider" />
-
-        {/* Restablecer */}
-        <div className="ctrl-actions">
-          <button className="ctrl-btn ctrl-btn--danger" onClick={() => { handleReset(); handleClose(); }}>
-            <span className="ctrl-btn-icon">↺</span>
-            Restablecer
-          </button>
-        </div>
-
-        <div className="ctrl-divider" />
-
-        {/* Leyenda de fases */}
-        <div className="ctrl-legend" aria-label="Leyenda de fases">
-          <p className="ctrl-legend-title">Fases del Ciclo</p>
-          {PHASES.map((phase) => (
-            <div key={phase.id} className="ctrl-legend-item">
-              <span className="ctrl-legend-dot" style={{ background: phase.color }} aria-hidden="true" />
-              <span className="ctrl-legend-label">{phase.label}</span>
+        <nav
+          className={`ctrl-panel${isDrawer ? ' ctrl-panel--drawer' : ''}`}
+          data-export-ignore="true"
+          aria-label="Panel de herramientas"
+        >
+          <header className="ctrl-header">
+            <div className="ctrl-brand">
+              <div className="ctrl-logo" aria-hidden="true">
+                <IconActionLogo size={22} />
+              </div>
+              <div className="ctrl-brand-text">
+                <h1 className="ctrl-title">Action Workflow</h1>
+                <p className="ctrl-subtitle">Diagramas DDD</p>
+              </div>
             </div>
-          ))}
-        </div>
 
-        <div className="ctrl-divider" />
+            <button
+              type="button"
+              className="ctrl-collapse-btn"
+              onClick={onClose}
+              aria-label={isDrawer ? 'Cerrar menú' : 'Contraer panel'}
+              title={isDrawer ? 'Cerrar menú' : 'Contraer panel'}
+            >
+              {isDrawer ? <IconClose size={17} /> : <IconPanelLeftClose size={17} />}
+            </button>
+          </header>
 
-        {/* Configuración de vista */}
-        <div className="ctrl-settings">
-          <p className="ctrl-legend-title">Vista</p>
+          <div className="ctrl-scroll">
+            {/* Creación */}
+            <section className="ctrl-section" aria-label="Elementos del diagrama">
+              <h2 className="ctrl-section-title">Elementos</h2>
+              <div className="ctrl-actions">
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--primary"
+                  onClick={() => {
+                    onAddNode();
+                    closeIfDrawer();
+                  }}
+                >
+                  <IconCycle size={16} />
+                  <span>Nuevo Ciclo</span>
+                </button>
 
-          <label className="ctrl-checkbox-label">
-            <input type="checkbox" checked={showPhaseLabels} onChange={(e) => setShowPhaseLabels(e.target.checked)} />
-            Mostrar etiquetas de fase
-          </label>
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--primary"
+                  onClick={() => {
+                    onAddShape();
+                    closeIfDrawer();
+                  }}
+                >
+                  <IconShape size={16} />
+                  <span>Nueva Figura</span>
+                </button>
+              </div>
+            </section>
 
-          <label className="ctrl-checkbox-label">
-            <input type="checkbox" checked={bwMode} onChange={(e) => setBwMode(e.target.checked)} />
-            Modo Blanco y Negro
-          </label>
-        </div>
+            <div className="ctrl-divider" />
 
-      </div>
+            {/* Archivo local */}
+            <section className="ctrl-section" aria-label="Archivo local">
+              <h2 className="ctrl-section-title">Archivo</h2>
+              <div className="ctrl-actions">
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--secondary"
+                  onClick={() => {
+                    fileInputRef.current?.click();
+                    closeIfDrawer();
+                  }}
+                >
+                  <IconUpload size={15} />
+                  <span>Importar JSON</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--secondary"
+                  onClick={handleExportLocalClick}
+                >
+                  <IconDownload size={15} />
+                  <span>Exportar JSON</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--secondary"
+                  onClick={() => {
+                    closeIfDrawer();
+                    onExportPng();
+                  }}
+                >
+                  <IconImage size={15} />
+                  <span>Exportar PNG</span>
+                </button>
+              </div>
+            </section>
+
+            <div className="ctrl-divider" />
+
+            {/* Google Drive */}
+            <section className="ctrl-section" aria-label="Google Drive">
+              <h2 className="ctrl-section-title">Google Drive</h2>
+              <div className="ctrl-actions">
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--drive"
+                  onClick={handleDriveImport}
+                  disabled={driveBusy || !driveAvailable}
+                  title={
+                    driveAvailable
+                      ? 'Abrir archivo JSON desde Google Drive'
+                      : 'Requiere VITE_GOOGLE_CLIENT_ID en el despliegue'
+                  }
+                >
+                  <IconCloudDownload size={15} />
+                  <span>Importar de Drive</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--drive"
+                  onClick={handleDriveExportClick}
+                  disabled={driveBusy || !driveAvailable}
+                  title={
+                    driveAvailable
+                      ? 'Guardar diagrama JSON en Google Drive'
+                      : 'Requiere VITE_GOOGLE_CLIENT_ID en el despliegue'
+                  }
+                >
+                  <IconCloudUpload size={15} />
+                  <span>Guardar en Drive</span>
+                </button>
+
+                {driveConnected && (
+                  <button
+                    type="button"
+                    className="ctrl-btn ctrl-btn--secondary"
+                    onClick={handleDriveDisconnect}
+                  >
+                    <IconCloudOff size={15} />
+                    <span>Desconectar Drive</span>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            <div className="ctrl-divider" />
+
+            {/* Configuración de vista */}
+            <section className="ctrl-section" aria-label="Configuración de vista">
+              <h2 className="ctrl-section-title">Vista</h2>
+              <div className="ctrl-toggles">
+                <label className="ctrl-toggle-row">
+                  <span className="ctrl-toggle-label">Etiquetas de fase</span>
+                  <input
+                    type="checkbox"
+                    className="ctrl-switch"
+                    checked={showPhaseLabels}
+                    onChange={(e) => setShowPhaseLabels(e.target.checked)}
+                  />
+                </label>
+
+                <label className="ctrl-toggle-row">
+                  <span className="ctrl-toggle-label">Modo Blanco y Negro</span>
+                  <input
+                    type="checkbox"
+                    className="ctrl-switch"
+                    checked={bwMode}
+                    onChange={(e) => setBwMode(e.target.checked)}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <div className="ctrl-divider" />
+
+            {/* Leyenda de fases */}
+            <section className="ctrl-section" aria-label="Leyenda de fases">
+              <h2 className="ctrl-section-title">Fases del Ciclo</h2>
+              <ul className="ctrl-legend-list">
+                {PHASES.map((phase) => (
+                  <li key={phase.id} className="ctrl-legend-item">
+                    <span
+                      className="ctrl-legend-dot"
+                      style={{ background: phase.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="ctrl-legend-label">{phase.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <div className="ctrl-divider" />
+
+            {/* Restablecer */}
+            <section className="ctrl-section">
+              <button
+                type="button"
+                className="ctrl-btn ctrl-btn--danger"
+                onClick={() => setResetConfirmOpen(true)}
+              >
+                <IconReset size={15} />
+                <span>Restablecer lienzo</span>
+              </button>
+            </section>
+
+            {/* Atajos (solo desktop) */}
+            {!isDrawer && (
+              <p className="ctrl-shortcuts">
+                <span><kbd>Ctrl+Z</kbd> Deshacer</span>
+                <span><kbd>Ctrl+C/V</kbd> Copiar</span>
+                <span><kbd>Del</kbd> Borrar</span>
+              </p>
+            )}
+          </div>
+        </nav>
       )}
 
-      {/* Input oculto para importar (siempre en el DOM) */}
+      {/* Input oculto para importar JSON local */}
       <input
         ref={fileInputRef}
         id="file-import-input"
@@ -328,21 +493,27 @@ export function ControlPanel({ onAddNode, onAddShape, onExportPng }: ControlPane
         aria-label="Seleccionar archivo JSON para importar"
       />
 
-      {/* Toast de Drive */}
-      {driveStatus !== 'idle' && (
-        <div className={`drive-toast drive-toast--${driveStatus}`}>
-          {driveStatus === 'loading' && <span className="drive-toast-spinner" />}
-          {driveStatus === 'success' && <span className="drive-toast-icon">✓</span>}
-          {driveStatus === 'error' && <span className="drive-toast-icon">✕</span>}
-          <span>{driveMessage}</span>
-        </div>
-      )}
-      {/* Modal de exportación */}
+      {/* Modal para nombrar exportación JSON */}
       <ExportModal
         isOpen={exportModalOpen}
-        defaultName={fileName || `action-workflow-${new Date().toISOString().slice(0, 10)}`}
+        target={exportModalTarget}
+        defaultName={
+          fileName || `action-workflow-${new Date().toISOString().slice(0, 10)}`
+        }
         onConfirm={handleExportConfirm}
         onCancel={() => setExportModalOpen(false)}
+      />
+
+      {/* Diálogo accesible para confirmar restablecimiento */}
+      <ConfirmDialog
+        isOpen={resetConfirmOpen}
+        title="¿Restablecer el lienzo?"
+        description="Se restaurará el diagrama inicial con los dos ciclos de ejemplo. Podrás deshacer esta acción con Ctrl+Z si fue un error."
+        confirmLabel="Restablecer"
+        cancelLabel="Cancelar"
+        variant="danger"
+        onConfirm={handleConfirmReset}
+        onCancel={() => setResetConfirmOpen(false)}
       />
     </>
   );

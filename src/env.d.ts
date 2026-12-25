@@ -1,8 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  readonly VITE_GOOGLE_CLIENT_ID: string;
-  readonly VITE_GOOGLE_API_KEY: string;
+  readonly VITE_GOOGLE_CLIENT_ID?: string;
 }
 
 interface ImportMeta {
@@ -41,6 +40,10 @@ interface GooglePickerResponse {
     name: string;
     mimeType: string;
   }>;
+}
+
+interface GooglePicker {
+  setVisible(visible: boolean): void;
 }
 
 declare namespace google.picker {

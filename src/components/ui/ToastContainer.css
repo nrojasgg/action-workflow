@@ -1,0 +1,102 @@
+.toast-stack {
+  position: fixed;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+
+.toast-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-float);
+  animation: fadeSlideUp 0.2s var(--ease-out) both;
+  max-width: min(420px, calc(100vw - 24px));
+}
+
+.toast-item--info {
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+.toast-item--loading {
+  background: rgba(15, 25, 48, 0.95);
+  border: 1px solid var(--drive-border);
+  color: var(--drive-text);
+}
+
+.toast-item--success {
+  background: rgba(18, 32, 22, 0.95);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
+}
+
+.toast-item--error {
+  background: rgba(40, 16, 16, 0.95);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+}
+
+.toast-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toast-message {
+  word-break: break-word;
+}
+
+.toast-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(158, 192, 240, 0.25);
+  border-top-color: var(--drive-text);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.toast-dismiss {
+  background: transparent;
+  border: none;
+  color: currentColor;
+  opacity: 0.72;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.toast-dismiss:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+@media (max-width: 767px) {
+  .toast-stack {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}

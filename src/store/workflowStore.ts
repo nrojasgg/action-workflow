@@ -9,22 +9,25 @@ import type { XYPosition } from '@xyflow/react';
 import type {
   WorkflowState,
   WorkflowNode,
+  ShapeNode,
   AppNode,
   ShapeNodeData,
   WorkflowEdge,
   ActionWorkflowNodeData,
   WorkflowEdgeData,
   WorkflowExportSchema,
+  HistorySnapshot,
+  UpdateOptions,
 } from '../types/workflow.types';
 import { SCHEMA_VERSION } from '../types/workflow.types';
 
-// ─── Nodos iniciales de ejemplo ───────────────────────────────────────────────
+// ─── Nodos y aristas iniciales de ejemplo ────────────────────────────────────
 
 const INITIAL_NODES: WorkflowNode[] = [
   {
     id: 'node-1',
     type: 'actionWorkflow',
-    position: { x: 120, y: 150 },
+    position: { x: 100, y: 180 },
     data: {
       code: 'C-001',
       label: 'Ciclo Inicial',
@@ -35,7 +38,7 @@ const INITIAL_NODES: WorkflowNode[] = [
   {
     id: 'node-2',
     type: 'actionWorkflow',
-    position: { x: 650, y: 150 },
+    position: { x: 580, y: 180 },
     data: {
       code: 'C-002',
       label: 'Sub-ciclo',
@@ -62,27 +65,96 @@ const INITIAL_EDGES: WorkflowEdge[] = [
   },
 ];
 
-/** Contador inicial (los 2 nodos de ejemplo ya usan C-001 y C-002) */
 const INITIAL_NODE_COUNT = 2;
 const INITIAL_SHAPE_COUNT = 0;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const generateId = (): string =>
-  `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const generateId = (prefix: 'node' | 'shape' | 'edge'): string => {
+  const suffix =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  return `${prefix}-${suffix}`;
+};
 
-const formatCode = (n: number) => `C-${String(n).padStart(3, '0')}`;
-const formatShapeCode = (n: number) => `F-${String(n).padStart(3, '0')}`;
+const formatCode = (n: number): string => `C-${String(n).padStart(3, '0')}`;
+const formatShapeCode = (n: number): string => `F-${String(n).padStart(3, '0')}`;
 
-// ─── Helper para historial ──────────────────────────────────────────────────
+/** Normaliza una arista importada o restaurada eliminando markers legacy */
+export function sanitizeEdge(edge: WorkflowEdge): WorkflowEdge {
+  const record = edge as WorkflowEdge & { markerEnd?: unknown; markerStart?: unknown };
+  const clean: WorkflowEdge = {
+    ...edge,
+    type: 'workflow',
+    animated: false,
+    sourceHandle: edge.sourceHandle ?? 's-0',
+    targetHandle: edge.targetHandle ?? 't-180',
+    style: { stroke: '#6C8EBF', strokeWidth: 2, ...edge.style },
+    data: {
+      arrowDirection: edge.data?.arrowDirection ?? 'none',
+      strokeStyle: edge.data?.strokeStyle ?? 'solid',
+      midOffsetX: edge.data?.midOffsetX,
+      midOffsetY: edge.data?.midOffsetY,
+      label: edge.data?.label,
+    },
+  };
+  if ('markerEnd' in record) {
+    delete (clean as unknown as Record<string, unknown>).markerEnd;
+  }
+  if ('markerStart' in record) {
+    delete (clean as unknown as Record<string, unknown>).markerStart;
+  }
+  return clean;
+}
+
+function cloneSnapshot(nodes: AppNode[], edges: WorkflowEdge[]): HistorySnapshot {
+  return {
+    nodes: nodes.map((n) => ({
+      ...n,
+      position: { ...n.position },
+      data: { ...n.data },
+    })) as AppNode[],
+    edges: edges.map((e) => ({
+      ...e,
+      data: e.data ? { ...e.data } : undefined,
+      style: e.style ? { ...e.style } : undefined,
+    })),
+  };
+}
+
+// ─── Historial con coalescencia para ediciones rápidas de texto ──────────────
 
 const MAX_HISTORY = 50;
+const COALESCE_WINDOW_MS = 650;
 
-function pushToUndoStack(get: () => WorkflowState, set: (partial: Partial<WorkflowState>) => void) {
+let lastCoalesceKey: string | null = null;
+let lastCoalesceTime = 0;
+
+function recordUndoSnapshot(
+  get: () => WorkflowState,
+  set: (partial: Partial<WorkflowState>) => void,
+  coalesceKey?: string
+) {
+  const now = Date.now();
+  if (
+    coalesceKey &&
+    coalesceKey === lastCoalesceKey &&
+    now - lastCoalesceTime < COALESCE_WINDOW_MS
+  ) {
+    lastCoalesceTime = now;
+    return;
+  }
+
+  lastCoalesceKey = coalesceKey ?? null;
+  lastCoalesceTime = coalesceKey ? now : 0;
+
   const { nodes, edges, undoStack } = get();
-  const snapshot = { nodes: [...nodes], edges: [...edges] };
-  const newStack = [...undoStack, snapshot].slice(-MAX_HISTORY);
-  set({ undoStack: newStack, redoStack: [] });
+  const snapshot = cloneSnapshot(nodes, edges);
+  set({
+    undoStack: [...undoStack, snapshot].slice(-MAX_HISTORY),
+    redoStack: [],
+  });
 }
 
 // ─── Store ────────────────────────────────────────────────────────────────────
@@ -90,7 +162,6 @@ function pushToUndoStack(get: () => WorkflowState, set: (partial: Partial<Workfl
 export const useWorkflowStore = create<WorkflowState>()(
   persist(
     (set, get) => ({
-      // ── Estado inicial ──
       nodes: INITIAL_NODES,
       edges: INITIAL_EDGES,
       nodeCount: INITIAL_NODE_COUNT,
@@ -105,22 +176,49 @@ export const useWorkflowStore = create<WorkflowState>()(
       redoStack: [],
       copiedNode: null,
 
-      // ── Handlers de React Flow ──
+      pushHistory: () => {
+        recordUndoSnapshot(get, set);
+      },
+
+      // Solo grabamos historial en eliminaciones directas; el drag graba 1 snapshot en onNodeDragStart
       onNodesChange: (changes) => {
-        pushToUndoStack(get, set);
-        set({ nodes: applyNodeChanges(changes, get().nodes) });
+        const hasRemoval = changes.some((c) => c.type === 'remove');
+        if (hasRemoval) {
+          recordUndoSnapshot(get, set);
+        }
+        const nextNodes = applyNodeChanges(changes, get().nodes);
+        const currentSelected = get().selectedNodeId;
+        const stillExists =
+          currentSelected !== null && nextNodes.some((n) => n.id === currentSelected);
+
+        set({
+          nodes: nextNodes,
+          selectedNodeId: stillExists ? currentSelected : null,
+        });
       },
 
       onEdgesChange: (changes) => {
-        pushToUndoStack(get, set);
-        set({ edges: applyEdgeChanges(changes, get().edges) });
+        const hasRemoval = changes.some((c) => c.type === 'remove');
+        if (hasRemoval) {
+          recordUndoSnapshot(get, set);
+        }
+        const nextEdges = applyEdgeChanges(changes, get().edges);
+        const currentSelected = get().selectedEdgeId;
+        const stillExists =
+          currentSelected !== null && nextEdges.some((e) => e.id === currentSelected);
+
+        set({
+          edges: nextEdges,
+          selectedEdgeId: stillExists ? currentSelected : null,
+        });
       },
 
       onConnect: (connection) => {
-        pushToUndoStack(get, set);
+        if (!connection.source || !connection.target) return;
+        recordUndoSnapshot(get, set);
         const newEdge: WorkflowEdge = {
           ...connection,
-          id: `edge-${Date.now()}`,
+          id: generateId('edge'),
           type: 'workflow',
           animated: false,
           style: { stroke: '#6C8EBF', strokeWidth: 2 },
@@ -129,15 +227,18 @@ export const useWorkflowStore = create<WorkflowState>()(
             strokeStyle: 'solid',
           },
         };
-        set({ edges: rfAddEdge(newEdge, get().edges) });
+        set({
+          edges: rfAddEdge(newEdge, get().edges),
+          selectedNodeId: null,
+          selectedEdgeId: newEdge.id,
+        });
       },
 
-      // ── CRUD de nodos ──
       addNode: (position: XYPosition) => {
-        pushToUndoStack(get, set);
+        recordUndoSnapshot(get, set);
         const count = (get().nodeCount ?? INITIAL_NODE_COUNT) + 1;
         const newNode: WorkflowNode = {
-          id: generateId(),
+          id: generateId('node'),
           type: 'actionWorkflow',
           position,
           data: {
@@ -147,14 +248,19 @@ export const useWorkflowStore = create<WorkflowState>()(
             performer: 'Realizador',
           },
         };
-        set({ nodes: [...get().nodes, newNode], nodeCount: count });
+        set({
+          nodes: [...get().nodes, newNode],
+          nodeCount: count,
+          selectedNodeId: newNode.id,
+          selectedEdgeId: null,
+        });
       },
 
       addShape: (position: XYPosition) => {
-        pushToUndoStack(get, set);
+        recordUndoSnapshot(get, set);
         const count = (get().shapeCount ?? INITIAL_SHAPE_COUNT) + 1;
-        const newShape: any = {
-          id: `shape-${Date.now()}`,
+        const newShape: ShapeNode = {
+          id: generateId('shape'),
           type: 'shapeNode',
           position,
           data: {
@@ -163,11 +269,22 @@ export const useWorkflowStore = create<WorkflowState>()(
             label: 'Nueva Figura',
           },
         };
-        set({ nodes: [...get().nodes, newShape], shapeCount: count });
+        set({
+          nodes: [...get().nodes, newShape],
+          shapeCount: count,
+          selectedNodeId: newShape.id,
+          selectedEdgeId: null,
+        });
       },
 
-      updateNodeData: (id: string, data: Partial<ActionWorkflowNodeData> | Partial<ShapeNodeData>) => {
-        pushToUndoStack(get, set);
+      updateNodeData: (
+        id: string,
+        data: Partial<ActionWorkflowNodeData> | Partial<ShapeNodeData>,
+        options?: UpdateOptions
+      ) => {
+        if (options?.recordHistory !== false) {
+          recordUndoSnapshot(get, set, options?.coalesceKey);
+        }
         set({
           nodes: get().nodes.map((n) =>
             n.id === id ? { ...n, data: { ...n.data, ...data } } : n
@@ -176,36 +293,100 @@ export const useWorkflowStore = create<WorkflowState>()(
       },
 
       deleteNode: (id: string) => {
-        pushToUndoStack(get, set);
+        recordUndoSnapshot(get, set);
+        const removedEdgeIds = new Set(
+          get()
+            .edges.filter((e) => e.source === id || e.target === id)
+            .map((e) => e.id)
+        );
+        const currentEdge = get().selectedEdgeId;
         set({
           nodes: get().nodes.filter((n) => n.id !== id),
-          edges: get().edges.filter(
-            (e) => e.source !== id && e.target !== id
-          ),
-          selectedNodeId:
-            get().selectedNodeId === id ? null : get().selectedNodeId,
+          edges: get().edges.filter((e) => !removedEdgeIds.has(e.id)),
+          selectedNodeId: get().selectedNodeId === id ? null : get().selectedNodeId,
+          selectedEdgeId:
+            currentEdge && removedEdgeIds.has(currentEdge) ? null : currentEdge,
+        });
+      },
+
+      duplicateNode: (id: string) => {
+        const source = get().nodes.find((n) => n.id === id);
+        if (!source) return;
+
+        recordUndoSnapshot(get, set);
+
+        const isShape = source.type === 'shapeNode';
+        const newId = generateId(isShape ? 'shape' : 'node');
+        let newNodeCount = get().nodeCount;
+        let newShapeCount = get().shapeCount;
+        let newCode: string;
+
+        if (isShape) {
+          newShapeCount = (newShapeCount ?? INITIAL_SHAPE_COUNT) + 1;
+          newCode = formatShapeCode(newShapeCount);
+        } else {
+          newNodeCount = (newNodeCount ?? INITIAL_NODE_COUNT) + 1;
+          newCode = formatCode(newNodeCount);
+        }
+
+        const duplicated: AppNode = {
+          ...source,
+          id: newId,
+          selected: true,
+          position: {
+            x: source.position.x + 40,
+            y: source.position.y + 40,
+          },
+          data: { ...source.data, code: newCode },
+        } as AppNode;
+
+        set({
+          nodes: [
+            ...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+            duplicated,
+          ] as AppNode[],
+          selectedNodeId: newId,
+          selectedEdgeId: null,
+          nodeCount: newNodeCount,
+          shapeCount: newShapeCount,
         });
       },
 
       setSelectedNodeId: (id: string | null) => {
-        set({ selectedNodeId: id });
+        set({ selectedNodeId: id, ...(id !== null ? { selectedEdgeId: null } : {}) });
       },
 
       setSelectedEdgeId: (id: string | null) => {
-        set({ selectedEdgeId: id });
+        set({ selectedEdgeId: id, ...(id !== null ? { selectedNodeId: null } : {}) });
       },
 
-      updateEdgeData: (id: string, data: Partial<WorkflowEdgeData>) => {
-        pushToUndoStack(get, set);
+      updateEdgeData: (
+        id: string,
+        data: Partial<WorkflowEdgeData>,
+        options?: UpdateOptions
+      ) => {
+        if (options?.recordHistory !== false) {
+          recordUndoSnapshot(get, set, options?.coalesceKey);
+        }
         set({
           edges: get().edges.map((e) =>
-            e.id === id ? { ...e, data: { ...e.data, ...data } as WorkflowEdgeData } : e
+            e.id === id
+              ? {
+                  ...e,
+                  data: {
+                    arrowDirection: e.data?.arrowDirection ?? 'none',
+                    strokeStyle: e.data?.strokeStyle ?? 'solid',
+                    ...e.data,
+                    ...data,
+                  },
+                }
+              : e
           ),
         });
       },
 
       deleteEdge: (id: string) => {
-        pushToUndoStack(get, set);
+        recordUndoSnapshot(get, set);
         set({
           edges: get().edges.filter((e) => e.id !== id),
           selectedEdgeId: get().selectedEdgeId === id ? null : get().selectedEdgeId,
@@ -224,52 +405,76 @@ export const useWorkflowStore = create<WorkflowState>()(
         set({ fileName: name });
       },
 
-      // ── Undo/Redo ──
       undo: () => {
-        const { undoStack, nodes, edges } = get();
+        const { undoStack, nodes, edges, selectedNodeId, selectedEdgeId } = get();
         if (undoStack.length === 0) return;
+        lastCoalesceKey = null;
         const prev = undoStack[undoStack.length - 1];
         set({
           undoStack: undoStack.slice(0, -1),
-          redoStack: [...get().redoStack, { nodes: [...nodes], edges: [...edges] }],
+          redoStack: [...get().redoStack, cloneSnapshot(nodes, edges)].slice(-MAX_HISTORY),
           nodes: prev.nodes,
           edges: prev.edges,
+          selectedNodeId:
+            selectedNodeId && prev.nodes.some((n) => n.id === selectedNodeId)
+              ? selectedNodeId
+              : null,
+          selectedEdgeId:
+            selectedEdgeId && prev.edges.some((e) => e.id === selectedEdgeId)
+              ? selectedEdgeId
+              : null,
         });
       },
 
       redo: () => {
-        const { redoStack, nodes, edges } = get();
+        const { redoStack, nodes, edges, selectedNodeId, selectedEdgeId } = get();
         if (redoStack.length === 0) return;
+        lastCoalesceKey = null;
         const next = redoStack[redoStack.length - 1];
         set({
           redoStack: redoStack.slice(0, -1),
-          undoStack: [...get().undoStack, { nodes: [...nodes], edges: [...edges] }],
+          undoStack: [...get().undoStack, cloneSnapshot(nodes, edges)].slice(-MAX_HISTORY),
           nodes: next.nodes,
           edges: next.edges,
+          selectedNodeId:
+            selectedNodeId && next.nodes.some((n) => n.id === selectedNodeId)
+              ? selectedNodeId
+              : null,
+          selectedEdgeId:
+            selectedEdgeId && next.edges.some((e) => e.id === selectedEdgeId)
+              ? selectedEdgeId
+              : null,
         });
       },
 
-      // ── Copiar/Pegar ──
       copyNode: (id: string) => {
         const node = get().nodes.find((n) => n.id === id);
-        if (node) set({ copiedNode: { ...node } });
+        if (node) {
+          set({
+            copiedNode: {
+              ...node,
+              position: { ...node.position },
+              data: { ...node.data },
+            } as AppNode,
+          });
+        }
       },
 
       pasteNode: () => {
         const { copiedNode, nodes, shapeCount, nodeCount } = get();
         if (!copiedNode) return;
 
-        pushToUndoStack(get, set);
+        recordUndoSnapshot(get, set);
 
         const isShape = copiedNode.type === 'shapeNode';
-        const newId = isShape ? `shape-${Date.now()}` : generateId();
+        const newId = generateId(isShape ? 'shape' : 'node');
 
         let newCode: string;
         let newNodeCount = nodeCount;
         let newShapeCount = shapeCount;
 
         if (isShape) {
-          newShapeCount = (shapeCount ?? 0) + 1;
+          newShapeCount = (shapeCount ?? INITIAL_SHAPE_COUNT) + 1;
           newCode = formatShapeCode(newShapeCount);
         } else {
           newNodeCount = (nodeCount ?? INITIAL_NODE_COUNT) + 1;
@@ -279,51 +484,60 @@ export const useWorkflowStore = create<WorkflowState>()(
         const newNode: AppNode = {
           ...copiedNode,
           id: newId,
+          selected: true,
           position: {
-            x: copiedNode.position.x + 30,
-            y: copiedNode.position.y + 30,
+            x: copiedNode.position.x + 36,
+            y: copiedNode.position.y + 36,
           },
           data: { ...copiedNode.data, code: newCode },
         } as AppNode;
 
         set({
-          nodes: [...nodes, newNode],
+          nodes: [
+            ...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+            newNode,
+          ] as AppNode[],
+          copiedNode: newNode,
           selectedNodeId: newId,
+          selectedEdgeId: null,
           nodeCount: newNodeCount,
           shapeCount: newShapeCount,
         });
       },
 
-      // ── E/S ──
       exportGraph: (): WorkflowExportSchema => ({
         schemaVersion: SCHEMA_VERSION,
         exportedAt: new Date().toISOString(),
         nodes: get().nodes,
-        edges: get().edges,
+        edges: get().edges.map(sanitizeEdge),
       }),
 
       importGraph: (schema: WorkflowExportSchema) => {
         if (schema.schemaVersion !== SCHEMA_VERSION) {
           console.warn(
-            `[WorkflowStore] Versión de esquema desconocida: ${schema.schemaVersion}.`
+            `[WorkflowStore] Versión de esquema desconocida: ${String(schema.schemaVersion)}.`
           );
         }
-        // Calcular el nodeCount máximo del archivo importado
+
+        recordUndoSnapshot(get, set);
+
         const maxCode = schema.nodes.reduce((max, n) => {
-          const match = String(n.data.code ?? '').match(/\d+$/);
+          if (n.type === 'shapeNode') return max;
+          const match = String(n.data?.code ?? '').match(/\d+$/);
           return match ? Math.max(max, parseInt(match[0], 10)) : max;
         }, INITIAL_NODE_COUNT);
 
         const maxShapeCode = schema.nodes.reduce((max, n) => {
           if (n.type !== 'shapeNode') return max;
-          const match = String(n.data.code ?? '').match(/\d+$/);
+          const match = String(n.data?.code ?? '').match(/\d+$/);
           return match ? Math.max(max, parseInt(match[0], 10)) : max;
         }, INITIAL_SHAPE_COUNT);
 
         set({
           nodes: schema.nodes,
-          edges: schema.edges,
+          edges: schema.edges.map(sanitizeEdge),
           selectedNodeId: null,
+          selectedEdgeId: null,
           nodeCount: maxCode,
           shapeCount: maxShapeCode,
           graphVersion: get().graphVersion + 1,
@@ -331,6 +545,7 @@ export const useWorkflowStore = create<WorkflowState>()(
       },
 
       resetGraph: () => {
+        recordUndoSnapshot(get, set);
         set({
           nodes: INITIAL_NODES,
           edges: INITIAL_EDGES,
@@ -358,8 +573,10 @@ export const useWorkflowStore = create<WorkflowState>()(
         setItem: (name, value) => {
           try {
             localStorage.setItem(name, value);
-          } catch (e) {
-            console.warn('[WorkflowStore] No se pudo guardar en localStorage (cuota excedida). Los cambios solo persisten en memoria.');
+          } catch {
+            console.warn(
+              '[WorkflowStore] No se pudo guardar en localStorage (cuota excedida). Los cambios solo persisten en memoria.'
+            );
           }
         },
         removeItem: (name) => {
@@ -371,18 +588,15 @@ export const useWorkflowStore = create<WorkflowState>()(
         },
       })),
       merge: (persistedState, currentState) => {
-        const persisted = persistedState as Partial<WorkflowState>;
-        // Migrar edges que no tengan sourceHandle/targetHandle
-        if (persisted.edges) {
-          const needsMigration = persisted.edges.some(
-            (e) => !e.sourceHandle || !e.targetHandle
-          );
-          if (needsMigration) {
-            console.info('[WorkflowStore] Migrando edges sin handles, usando estado inicial.');
-            return currentState;
-          }
-        }
-        return { ...currentState, ...persisted };
+        const persisted = persistedState as Partial<WorkflowState> | undefined;
+        if (!persisted) return currentState;
+        return {
+          ...currentState,
+          ...persisted,
+          edges: Array.isArray(persisted.edges)
+            ? persisted.edges.map(sanitizeEdge)
+            : currentState.edges,
+        };
       },
       partialize: (state) => ({
         nodes: state.nodes,
